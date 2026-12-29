@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { supabase, fetchAllRows } from '../lib/supabase';
 import { sortManufacturingOrders } from '../utils/moSorting';
 import { useAuth } from '../context/AuthContext';
-import { logActivity, updateUserStatus } from '../lib/activityLogger';
+import { logActivity, updateUserStatus, syncUserStatusFromLogs } from '../lib/activityLogger';
 import { buildShiftsForWorker, buildBreaksForWorker, getElapsedMsForLogs, classifyBreakType, DAILY_SHIFT_CAP_MS, DAILY_SHIFT_CAP_LABEL } from '../lib/shifts';
 import { useTranslation } from 'react-i18next';
 import { parsePSTToUTC, pstDayStart, pstDayEnd, todayPST } from '../lib/timezone';
@@ -909,6 +909,8 @@ export const ControlTablePage: React.FC = () => {
                 }
             }
 
+            // Breaks were rewritten — keep the worker's live on-break flag in step with them.
+            await syncUserStatusFromLogs(editingTask.assigned_to_id);
             await fetchData();
 
             // Refresh breakDetailTask state to reflect changes in the drawer
@@ -1226,6 +1228,9 @@ export const ControlTablePage: React.FC = () => {
                     }
                 }
 
+                // Clock-in/out and breaks were rewritten above — resync the worker's live
+                // status so the portal doesn't keep showing them as clocked-in / on break.
+                await syncUserStatusFromLogs(workerId);
                 setIsEditOpen(false);
                 fetchData();
             } catch (err: any) {
@@ -1438,6 +1443,7 @@ export const ControlTablePage: React.FC = () => {
                 );
             }
 
+            await syncUserStatusFromLogs(workerId);
             setIsEditOpen(false);
             fetchData();
         } catch (e: any) {
@@ -1505,6 +1511,7 @@ export const ControlTablePage: React.FC = () => {
                         }
                     }
 
+                    await syncUserStatusFromLogs(workerId);
                     fetchData();
                 } catch (err: any) {
                     showCustomAlert('Error deleting shift: ' + err.message);
@@ -1680,6 +1687,7 @@ export const ControlTablePage: React.FC = () => {
                     await updateUserStatus(createForm.worker_id, 'present', 'available');
                 }
 
+                await syncUserStatusFromLogs(createForm.worker_id);
                 setIsCreateOpen(false);
                 fetchData();
                 return;
@@ -1744,6 +1752,7 @@ export const ControlTablePage: React.FC = () => {
                 }
             }
 
+            await syncUserStatusFromLogs(createForm.worker_id);
             setIsCreateOpen(false);
             fetchData();
         } catch (e: any) {

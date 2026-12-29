@@ -57,6 +57,63 @@ export const endOpenBreakIfOnBreak = async (workerId: string, asOf?: Date) => {
     }
 };
 
+// Re-derives users.status / users.availability from the worker's actual clock & break history.
+// Admin edits in the Control Table rewrite clock_in/clock_out/break logs directly, but the
+// portal decides which buttons to show from the users row, not the logs. Without this resync,
+// editing a shift while the worker was on break (closing the break, adding a clock-out) left
+// the row as "present + break" — so next morning the worker saw "End Break" instead of
+// "Clock In", and had to end a break that no longer existed and clock out/in again, scrambling
+// the shift pairs (the Elkin / Felipe Acevedo incident). Logs dated in the future are ignored
+// so a forward-dated clock-out doesn't clock a still-working worker out early.
+export const deriveStatusFromLogs = (
+    logs: { event_type: string; timestamp: string }[],
+    nowMs: number = Date.now()
+): { status: 'offline' | 'present'; availability: 'available' | 'break' } => {
+    let lastIn = -Infinity, lastOut = -Infinity;
+    for (const l of logs) {
+        const t = new Date(l.timestamp).getTime();
+        if (isNaN(t) || t > nowMs) continue;
+        if (l.event_type === 'clock_in' && t > lastIn) lastIn = t;
+        if (l.event_type === 'clock_out' && t > lastOut) lastOut = t;
+    }
+    if (lastIn === -Infinity || lastOut >= lastIn) return { status: 'offline', availability: 'available' };
+
+    let lastBreakStart = -Infinity, lastBreakEnd = -Infinity;
+    for (const l of logs) {
+        const t = new Date(l.timestamp).getTime();
+        if (isNaN(t) || t > nowMs || t < lastIn) continue;
+        if (l.event_type === 'break_start' && t > lastBreakStart) lastBreakStart = t;
+        if (l.event_type === 'break_end' && t > lastBreakEnd) lastBreakEnd = t;
+    }
+    return { status: 'present', availability: lastBreakStart > lastBreakEnd ? 'break' : 'available' };
+};
+
+export const syncUserStatusFromLogs = async (workerId: string) => {
+    try {
+        const { data: logs, error } = await (supabase.from('activity_logs') as any)
+            .select('event_type, timestamp')
+            .eq('worker_id', workerId)
+            .in('event_type', ['clock_in', 'clock_out', 'break_start', 'break_end'])
+            .lte('timestamp', new Date().toISOString())
+            .order('timestamp', { ascending: false })
+            .limit(200);
+        if (error) throw error;
+
+        const next = deriveStatusFromLogs(logs || []);
+        const { data: current } = await (supabase.from('users') as any)
+            .select('status, availability').eq('id', workerId).single();
+        if (current && current.status === next.status && current.availability === next.availability) return;
+
+        await (supabase.from('users') as any).update({
+            status: next.status,
+            availability: next.availability,
+            last_status_change: new Date().toISOString()
+        }).eq('id', workerId);
+    } catch (err) {
+        console.error('Failed to sync user status from logs:', err);
+    }
+};
+
 export const updateUserStatus = async (
     workerId: string,
     status: 'offline' | 'present',

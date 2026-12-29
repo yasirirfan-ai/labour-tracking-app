@@ -208,7 +208,15 @@ export const EmployeeDetailView: React.FC = () => {
 
         setIsSaving(true);
         try {
-            const { error } = await (supabase.from('users') as any).update(employee).eq('id', (employee as any).id);
+            // Never write back the live clock state: `employee` is a snapshot from when this page
+            // was opened, so saving profile edits later would resurrect a stale "present / on
+            // break" status for a worker who has since clocked out. Clock-in/out and breaks own
+            // these fields.
+            const profileFields: any = { ...employee };
+            delete profileFields.status;
+            delete profileFields.availability;
+            delete profileFields.last_status_change;
+            const { error } = await (supabase.from('users') as any).update(profileFields).eq('id', (employee as any).id);
             if (error) throw error;
 
             setInitialEmployee(employee);

@@ -106,6 +106,10 @@ export const HireWorkerPage: React.FC = () => {
             active: true
         };
         delete (payload as any).pay_rate;
+        // formData was loaded when this page opened — never write back that stale clock state.
+        delete (payload as any).status;
+        delete (payload as any).availability;
+        delete (payload as any).last_status_change;
 
         const { error } = isEdit
             ? await (supabase.from('users') as any).update(payload).eq('id', id)

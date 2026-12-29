@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
-import { logActivity, updateUserStatus, endOpenBreakIfOnBreak } from '../lib/activityLogger';
+import { logActivity, updateUserStatus, endOpenBreakIfOnBreak, syncUserStatusFromLogs } from '../lib/activityLogger';
 import { pauseAllTasksManual, pauseAllActiveTasks, performTaskAction } from '../lib/taskService';
 import { Navigate } from 'react-router-dom';
 import { trainingService } from '../lib/trainingService';
@@ -525,7 +525,9 @@ export const WorkerPortalPage: React.FC = () => {
         try {
             // Safe Update Strategy: Only include fields that actually exist in the database.
             // The 'user' object from AuthContext (select '*') contains all valid columns currently in the DB.
-            const validColumns = Object.keys(user);
+            // Live clock-state fields are excluded — formData can be a stale copy of the user
+            // from login time, and must never overwrite the current clocked-in / on-break state.
+            const validColumns = Object.keys(user).filter(k => !['status', 'availability', 'last_status_change'].includes(k));
 
             // Transform empty strings to null for database compatibility (especially for DATE columns)
             const cleanData = Object.entries(formData).reduce((acc, [key, value]) => {
@@ -711,10 +713,27 @@ export const WorkerPortalPage: React.FC = () => {
     }, [myActivityLogs, user?.id]);
 
 
+    // Runs once per portal visit, on the very first status fetch — before the worker can press
+    // anything, so it can't race a live clock-in/break write. If the users row claims the worker
+    // is still clocked in / on break but their activity history says the shift was already
+    // closed (e.g. an admin edited the shift afterwards), repair the row from the history so the
+    // portal shows "Clock In" instead of a phantom "End Break".
+    const statusReconciledRef = useRef(false);
+
     const fetchUserStatus = async () => {
         if (!user) return;
-        const { data, error } = await supabase.from('users').select('*').eq('id', user.id).single();
+        const res = await supabase.from('users').select('*').eq('id', user.id).single();
+        const error = res.error;
+        let data: any = res.data;
         if (error) { console.error('Error fetching user status:', error); return; }
+        if (!statusReconciledRef.current) {
+            statusReconciledRef.current = true;
+            if (data?.status === 'present') {
+                await syncUserStatusFromLogs(user.id);
+                const refetched: any = await supabase.from('users').select('*').eq('id', user.id).single();
+                if (!refetched.error && refetched.data) data = refetched.data;
+            }
+        }
         if (data) setLocalUser(data);
     };
 
