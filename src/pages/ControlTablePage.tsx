@@ -236,7 +236,15 @@ export const ControlTablePage: React.FC = () => {
                             const start = new Date(clockInLog.timestamp).getTime();
                             const end = clockOutLog ? new Date(clockOutLog.timestamp).getTime() : new Date().getTime();
 
-                            const breaks = buildBreaksForWorker(logsData.filter((l: any) => l.worker_id === t.assigned_to_id));
+                            // logsData is fetched newest-first; break pairing needs oldest-first, or a
+                            // break_start gets paired with an OLDER break_end (days earlier) and yields a
+                            // huge negative break that inflates the entry's duration (e.g. 248h shown for
+                            // an 8h Manual Entry).
+                            const breaks = buildBreaksForWorker(
+                                logsData
+                                    .filter((l: any) => l.worker_id === t.assigned_to_id)
+                                    .sort((a: any, b: any) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+                            );
                             const shiftBreaks = breaks.filter((b) => {
                                 return b.startMs >= start && b.startMs <= end;
                             });
